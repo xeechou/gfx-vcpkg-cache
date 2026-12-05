@@ -31,13 +31,13 @@ jobs:
 
       - name: Package vcpkg binary cache
         shell: bash
-        run: tar -cf - -C '${{ github.workspace }}' vcpkg_cache | zstd -19 -T0 -o vcpkg-cache-${{ matrix.triplet }}.tar.zst
+        run: tar -cf - -C '${{ github.workspace }}' vcpkg_cache | zstd -19 -T0 | split -b 1900M -d - vcpkg-cache-${{ matrix.triplet }}.tar.zst.part
 
       - name: Upload vcpkg cache artifact
         uses: actions/upload-artifact@v4
         with:
           name: vcpkg-cache-${{ matrix.triplet }}
-          path: vcpkg-cache-${{ matrix.triplet }}.tar.zst
+          path: vcpkg-cache-${{ matrix.triplet }}.tar.zst.part*
           retention-days: 90
 
       - name: Final cleanup (free disk space)
@@ -90,11 +90,11 @@ jobs:
 
             ## Usage
 
-            Download and extract the cache for your platform, then point vcpkg at it:
+            Download and extract the cache parts for your platform, then point vcpkg at it:
 
             ```bash
-            # Download and extract
-            tar --zstd -xf vcpkg-cache-<triplet>.tar.zst
+            # Download all parts (GitHub limits assets to 2 GiB), then join and extract
+            cat vcpkg-cache-<triplet>.tar.zst.part* | tar --zstd -xf -
 
             # Use as binary source during vcpkg install
             cmake -B build -S . \
@@ -102,5 +102,5 @@ jobs:
             # with environment variable:
             #   VCPKG_BINARY_SOURCES="clear;files,$(pwd)/vcpkg_cache,read"
             ```
-          files: artifacts/*.tar.zst
+          files: artifacts/*.tar.zst.part*
           generate_release_notes: false
