@@ -1,0 +1,95 @@
+name: test-nightly-cache
+on:
+  workflow_run:
+    workflows: ["nightly-vcpkg-cache"]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-nightly:
+    # Only run if the triggering workflow succeeded, or if manually dispatched
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            triplet: 'x64-linux'
+            generator: 'Ninja'
+          - os: windows-2025
+            triplet: 'x64-windows'
+            generator: 'Visual Studio 17'
+          - os: macos-15
+            triplet: 'arm64-osx'
+            generator: 'Ninja'
+
+    steps:
+      - name: Check out the commit that produced the nightly cache
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Download nightly cache
+        shell: bash
+        run: |
+          mkdir -p '${{ github.workspace }}/nightly-cache'
+          gh release download nightly \
+            --repo '${{ github.repository }}' \
+            --pattern "vcpkg-cache-${{ matrix.triplet }}.tar.zst.part*" \
+            --dir '${{ github.workspace }}/nightly-cache'
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Extract nightly cache
+        shell: bash
+        working-directory: ${{ github.workspace }}/nightly-cache
+        run: |
+          cat "vcpkg-cache-${{ matrix.triplet }}.tar.zst.part"* | tar --zstd -xf -
+          test -d vcpkg_cache
+
+      - name: Setup vcpkg toolchain
+        id: setup-vcpkg
+        uses: ./.github/actions/setup-vcpkg
+        with:
+          triplet: ${{ matrix.triplet }}
+          os: ${{ matrix.os }}
+          run-install: 'false'
+          use-cache: 'false'
+
+      - name: Restore packages from nightly cache only
+        shell: bash
+        env:
+          VCPKG_OVERLAY_TRIPLETS: ${{ github.workspace }}/triplets
+        run: |
+          '${{ steps.setup-vcpkg.outputs.vcpkg-root }}/vcpkg' install \
+            --only-binarycaching \
+            --binarysource="clear;files,${{ github.workspace }}/nightly-cache/vcpkg_cache,read" \
+            --triplet='${{ matrix.triplet }}' \
+            --x-manifest-root='${{ github.workspace }}' \
+            --x-install-root='${{ steps.setup-vcpkg.outputs.vcpkg-installed-dir }}'
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          cmake -B build -S . -G "${{ matrix.generator }}" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVCPKG_MANIFEST_MODE=OFF \
+            -DCMAKE_TOOLCHAIN_FILE="${{ steps.setup-vcpkg.outputs.vcpkg-root }}/scripts/buildsystems/vcpkg.cmake" \
+            -DCMAKE_PREFIX_PATH="${{ steps.setup-vcpkg.outputs.vcpkg-installed-dir }}/${{ matrix.triplet }}"
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Verify executable exists
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" == "windows-2025" ]; then
+            ls -la build/Release/testusd.exe
+          else
+            ls -la build/testusd
+          fi
