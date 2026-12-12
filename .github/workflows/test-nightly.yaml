@@ -23,7 +23,7 @@ jobs:
             generator: 'Ninja'
           - os: windows-2025
             triplet: 'x64-windows'
-            generator: 'Visual Studio 17'
+            generator: 'Ninja'
           - os: macos-15
             triplet: 'arm64-osx'
             generator: 'Ninja'
@@ -89,7 +89,7 @@ jobs:
         shell: bash
         run: |
           if [ "${{ matrix.os }}" == "windows-2025" ]; then
-            ls -la build/Release/testusd.exe
+            ls -la build/testusd.exe
           else
             ls -la build/testusd
           fi
